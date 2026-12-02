@@ -1,121 +1,229 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+import { useEffect, useRef, useState } from 'react'
+import { io } from "socket.io-client";
 import './App.css'
 
+function formatTime(date) {
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
 function App() {
-  const [count, setCount] = useState(0)
+  const [messages, setMessages] = useState([])
+  const [inputValue, setInputValue] = useState('')
+  const [isTyping, setIsTyping] = useState(false)
+
+  const socketRef = useRef(null)
+  const messagesEndRef = useRef(null)
+  const inputRef = useRef(null)
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, isTyping])
+
+  const handleSendMessage = (event) => {
+    event?.preventDefault()
+
+    const trimmed = inputValue.trim()
+    if (!trimmed) return
+
+    const userMessage = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      role: 'user',
+      text: trimmed,
+      timestamp: formatTime(new Date()),
+    }
+
+    setMessages((prevHistory) => [...prevHistory, userMessage])
+
+    if (socketRef.current?.connected) {
+      socketRef.current.emit("ai-message", trimmed);
+      setIsTyping(true)
+    } else {
+      setMessages((prevHistory) => [
+        ...prevHistory,
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          role: 'assistant',
+          text: 'Not connected to the server. Please make sure the backend is running.',
+          timestamp: formatTime(new Date()),
+        },
+      ])
+    }
+
+    setInputValue('')
+    inputRef.current?.focus()
+  }
+
+  const handleKeyDown = (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      handleSendMessage()
+    }
+  }
+
+  const handleClearHistory = () => {
+    setIsTyping(false)
+    setMessages([])
+    inputRef.current?.focus()
+  }
+
+  useEffect(() => {
+    const socketInstance = io("http://localhost:3000");
+    socketRef.current = socketInstance;
+
+    const appendAssistantMessage = (text) => {
+      const botMessage = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        role: 'assistant',
+        text,
+        timestamp: formatTime(new Date()),
+      }
+      setMessages((prevHistory) => [...prevHistory, botMessage])
+      setIsTyping(false)
+    }
+
+    socketInstance.on("ai-message-response", (payload) => {
+      const replyText = typeof payload === 'string' ? payload : payload?.response
+      if (replyText) {
+        appendAssistantMessage(replyText)
+      } else {
+        setIsTyping(false)
+      }
+    })
+
+    socketInstance.on("ai-message-error", (payload) => {
+      appendAssistantMessage(payload?.message || 'Sorry, I could not generate a response.')
+    })
+
+    return () => {
+      socketInstance.off("ai-message-response")
+      socketInstance.off("ai-message-error")
+      socketInstance.disconnect()
+      socketRef.current = null
+    }
+  }, []);
+
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+    <div className="chat-shell">
+      <header className="chat-header">
+        <div className="chat-brand">
+          <div className="chat-avatar" aria-hidden="true">
+            AI
+          </div>
+          <div>
+            <h1 className="chat-title">AI Chatbot</h1>
+            <p className="chat-subtitle">
+              <span className="status-dot" aria-hidden="true" />
+              Ready · {messages.length}{' '}
+              {messages.length === 1 ? 'message' : 'messages'} in history
+            </p>
+          </div>
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
+
         <button
           type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
+          className="clear-btn"
+          onClick={handleClearHistory}
+          disabled={messages.length === 0 && !isTyping}
         >
-          Count is {count}
+          Clear chat
         </button>
-      </section>
+      </header>
 
-      <div className="ticks"></div>
+      <main className="chat-messages" role="log" aria-live="polite">
+        {messages.length === 0 ? (
+          <section className="empty-state" aria-label="Empty conversation">
+            <div className="empty-badge" aria-hidden="true">
+              💬
+            </div>
+            <h2>Start a conversation</h2>
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
+
+          </section>
+        ) : (
+          <ul className="message-list">
+            {messages.map((message) => {
+              const isUser = message.role === 'user'
+              return (
+                <li
+                  key={message.id}
+                  className={`message-row ${isUser ? 'message-row--user' : 'message-row--assistant'}`}
+                >
+                  {!isUser && (
+                    <div className="message-sender-badge" aria-hidden="true">
+                      AI
+                    </div>
+                  )}
+                  <div
+                    className={`message-bubble ${isUser ? 'message-bubble--user' : 'message-bubble--assistant'}`}
+                  >
+                    <p className="message-text">{message.text}</p>
+                    <span className="message-meta">
+                      {isUser ? 'You' : 'Assistant'} · {message.timestamp}
+                    </span>
+                  </div>
+                </li>
+              )
+            })}
+
+            {isTyping && (
+              <li className="message-row message-row--assistant">
+                <div className="message-sender-badge" aria-hidden="true">
+                  AI
+                </div>
+                <div className="message-bubble message-bubble--assistant typing-bubble">
+                  <span className="typing-dots" aria-label="Assistant is typing">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                </div>
+              </li>
+            )}
           </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+        )}
+        <div ref={messagesEndRef} />
+      </main>
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+      <footer className="chat-composer-wrapper">
+        <form className="chat-composer" onSubmit={handleSendMessage}>
+          <textarea
+            ref={inputRef}
+            className="chat-input"
+            value={inputValue}
+            onChange={(event) => setInputValue(event.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Type your message here..."
+            aria-label="Message input"
+            rows={1}
+          />
+          <button
+            type="submit"
+            className="send-btn"
+            disabled={!inputValue.trim()}
+          >
+            <span>Send</span>
+            <svg
+              className="send-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M22 2 11 13" />
+              <path d="m22 2-7 20-4-9-9-4Z" />
+            </svg>
+          </button>
+        </form>
+        <p className="composer-hint">
+          Press <kbd>Enter</kbd> to send · <kbd>Shift + Enter</kbd> for a new
+          line
+        </p>
+      </footer>
+    </div>
   )
 }
 
