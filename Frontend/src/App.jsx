@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { io } from "socket.io-client";
 import './App.css'
 
+const BACKEND_URL = (import.meta.env.VITE_BACKEND_URL || "http://localhost:3000").replace(/\/+$/, "");
+
 function formatTime(date) {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
@@ -10,6 +12,8 @@ function App() {
   const [messages, setMessages] = useState([])
   const [inputValue, setInputValue] = useState('')
   const [isTyping, setIsTyping] = useState(false)
+  const [connectionState, setConnectionState] = useState('connecting')
+  const [connectionError, setConnectionError] = useState('')
 
   const socketRef = useRef(null)
   const messagesEndRef = useRef(null)
@@ -38,12 +42,15 @@ function App() {
       socketRef.current.emit("ai-message", trimmed);
       setIsTyping(true)
     } else {
+      const reason = connectionError
+        ? `Not connected to ${BACKEND_URL} (${connectionError}).`
+        : `Still connecting to ${BACKEND_URL}. If the backend is on Render's free tier, wait ~30-50s for it to wake up and try again.`
       setMessages((prevHistory) => [
         ...prevHistory,
         {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           role: 'assistant',
-          text: 'Not connected to the server. Please make sure the backend is running.',
+          text: reason,
           timestamp: formatTime(new Date()),
         },
       ])
@@ -67,7 +74,7 @@ function App() {
   }
 
   useEffect(() => {
-    const socketInstance = io(import.meta.env.VITE_BACKEND_URL || "http://localhost:3000");
+    const socketInstance = io(BACKEND_URL);
     socketRef.current = socketInstance;
 
     const appendAssistantMessage = (text) => {
@@ -80,6 +87,21 @@ function App() {
       setMessages((prevHistory) => [...prevHistory, botMessage])
       setIsTyping(false)
     }
+
+    socketInstance.on("connect", () => {
+      setConnectionState('connected')
+      setConnectionError('')
+    })
+
+    socketInstance.on("disconnect", () => {
+      setConnectionState('connecting')
+    })
+
+    socketInstance.on("connect_error", (err) => {
+      console.error("Socket connection error:", err.message)
+      setConnectionState('error')
+      setConnectionError(err.message || 'Connection failed')
+    })
 
     socketInstance.on("ai-message-response", (payload) => {
       const replyText = typeof payload === 'string' ? payload : payload?.response
@@ -95,6 +117,9 @@ function App() {
     })
 
     return () => {
+      socketInstance.off("connect")
+      socketInstance.off("disconnect")
+      socketInstance.off("connect_error")
       socketInstance.off("ai-message-response")
       socketInstance.off("ai-message-error")
       socketInstance.disconnect()
@@ -114,7 +139,12 @@ function App() {
             <h1 className="chat-title">AI Chatbot</h1>
             <p className="chat-subtitle">
               <span className="status-dot" aria-hidden="true" />
-              Ready · {messages.length}{' '}
+              {connectionState === 'connected'
+                ? 'Ready'
+                : connectionState === 'error'
+                  ? 'Disconnected'
+                  : 'Connecting...'}{' '}
+              · {messages.length}{' '}
               {messages.length === 1 ? 'message' : 'messages'} in history
             </p>
           </div>

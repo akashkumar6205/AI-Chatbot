@@ -4,10 +4,16 @@ const { createServer } = require("http");
 const { Server } = require("socket.io");
 const generateResponse = require("./src/service/ai.service");
 
+const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:5173")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
     cors: {
-        origin: process.env.FRONTEND_URL || "http://localhost:5173",
+        origin: allowedOrigins,
+        methods: ["GET", "POST"],
     }
 });
 
